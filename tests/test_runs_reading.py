@@ -113,15 +113,42 @@ def test_the_latest_scored_version_of_each_pillar_is_read() -> None:
 def test_each_segment_is_read_once_across_the_layers() -> None:
     pillars = subjects(_layer_a(), _inputs(), RULES)
 
-    found = segments(pillars, _layer_b(), [[B1, A2], [uuid4()]])
+    found = segments(pillars, _layer_a(), _layer_b(), [[B1, A2], [uuid4()]])
 
     assert found[:3] == [A1, A2, B1]
     assert len(found) == 4
 
 
+def test_every_stored_evidence_is_read() -> None:
+    """Toute preuve enregistrée a sa lecture : celles des variables au-delà
+    des mieux placées ou des versions antérieures, et celles des réponses
+    non documentées de la couche B."""
+    extra = uuid4()
+    undocumented = uuid4()
+    layer_a = _layer_a()
+    layer_a.variables[0].evidences.append(Match(extra, DOCUMENT, uuid4(), 0.4))
+    layer_b = _layer_b()
+    layer_b.answers.append(
+        SubAnswerResult(
+            id=uuid4(),
+            sub_question_id=uuid4(),
+            status="non_documentee",
+            note=None,
+            contradictory=False,
+            evidences=[Candidate(uuid4(), undocumented, DOCUMENT, 0.5, "Texte.")],
+        )
+    )
+    pillars = subjects(layer_a, _inputs(), RULES)
+
+    found = segments(pillars, layer_a, layer_b, [])
+
+    assert extra in found and undocumented in found
+    assert len(found) == len(set(found))
+
+
 def test_one_call_carries_extracts_variables_and_pillars() -> None:
     pillars = subjects(_layer_a(), _inputs(), RULES)
-    to_read = segments(pillars, _layer_b(), [])
+    to_read = segments(pillars, _layer_a(), _layer_b(), [])
 
     (batch,) = build_batches(_inputs(), pillars, to_read, TEXTS, RULES)
 
@@ -164,7 +191,7 @@ def test_one_call_carries_extracts_variables_and_pillars() -> None:
 
 def test_a_segment_is_read_once_even_when_the_call_is_split() -> None:
     pillars = subjects(_layer_a(), _inputs(), RULES)
-    to_read = segments(pillars, _layer_b(), [])
+    to_read = segments(pillars, _layer_a(), _layer_b(), [])
     small = ReadingRules(max_output_tokens=500)
 
     batches = build_batches(_inputs(), pillars, to_read, TEXTS, small)

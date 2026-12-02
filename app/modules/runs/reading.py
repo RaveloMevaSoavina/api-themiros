@@ -8,9 +8,9 @@ candidats de la restitution choisis :
 1. `subjects` : pour chaque pilier, sa dernière version scorée, ses
    variables renseignées (et leurs meilleures preuves) et les intitulés de
    ses variables dont les documents ne parlent pas ;
-2. `segments` : chaque segment que le run montre est lu une seule fois :
-   preuves des variables retenues, preuves de la couche B, preuves des
-   écarts et des constats de la restitution ;
+2. `segments` : chaque segment enregistré comme preuve est lu une seule
+   fois : preuves des variables (toutes versions), de la couche B (toutes
+   réponses), des écarts et des constats de la restitution ;
 3. `build_batches` : un seul appel en pratique. Un pilier part avec ses
    variables et leurs extraits ; les autres extraits suivent. Extraits
    découpés en phrases, identifiants courts (E1, V1, P1). Toutes les
@@ -19,7 +19,9 @@ candidats de la restitution choisis :
 4. `interpret` : chaque texte cite ses sources dans le texte (« ⟦1⟧ ») :
    la lecture d'un extrait, ses propres phrases ; l'interprétation d'une
    variable ou d'un pilier, ses extraits. Un texte trop court, ou sans
-   source pour une variable ou un pilier, n'est pas publié.
+   source pour une variable ou un pilier, n'est pas publié ;
+5. `unread` : ce qui reste sans interprétation (lot tronqué ou expiré,
+   clé omise, texte trop court) est relu une fois, en lots plus petits.
 
 Le projet évalué (`pj`) accompagne le message : les textes parlent de lui.
 
@@ -267,25 +269,49 @@ def subjects(
 
 def segments(
     pillars: Iterable[Subject],
+    layer_a: LayerAResults | None,
     layer_b: LayerBResults | None,
     others: Iterable[Iterable[UUID]],
 ) -> list[UUID]:
-    """Segments à lire, chacun une fois : preuves des variables retenues,
-    de la couche B, puis des écarts et des constats (`others`)."""
+    """Segments à lire, chacun une fois : tout segment enregistré comme
+    preuve reçoit sa lecture, faute de quoi l'écran affiche « Interprétation
+    indisponible ». D'abord les preuves des variables retenues (citées par
+    les interprétations des piliers), puis toutes les autres preuves de la
+    couche A (au-delà des mieux placées, versions antérieures), toutes
+    celles de la couche B (réponses documentées ou non), enfin les écarts et
+    les constats (`others`)."""
     found: dict[UUID, None] = {}
     for subject in pillars:
         found.update(dict.fromkeys(subject.all_segments()))
+    if layer_a is not None:
+        for variable in layer_a.variables:
+            found.update(
+                dict.fromkeys(match.segment_id for match in variable.evidences)
+            )
     if layer_b is not None:
         for answer in layer_b.answers:
-            if answer.status == "documentee":
-                found.update(
-                    dict.fromkeys(
-                        candidate.segment_id for candidate in answer.evidences
-                    )
-                )
+            found.update(
+                dict.fromkeys(candidate.segment_id for candidate in answer.evidences)
+            )
     for group in others:
         found.update(dict.fromkeys(group))
     return list(found)
+
+
+def unread(
+    results: "ReadingResults", pillars: Iterable[Subject], to_read: Iterable[UUID]
+) -> tuple[list[Subject], list[UUID]]:
+    """Ce qui reste sans interprétation après un premier passage (lot en
+    échec, clé omise ou texte trop court) : piliers et segments à relire."""
+    subjects_left = [
+        subject
+        for subject in pillars
+        if (subject.score.pillar_id, subject.score.program_version_id)
+        not in results.pillars
+        or any(variable.id not in results.variables for variable in subject.variables)
+    ]
+    segments_left = [segment for segment in to_read if segment not in results.readings]
+    return subjects_left, segments_left
 
 
 def build_batches(

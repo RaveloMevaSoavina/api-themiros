@@ -75,6 +75,7 @@ from app.modules.runs.reading import (
     ReadingRules,
     segments,
     subjects,
+    unread,
 )
 from app.modules.runs.reading import build_batches as build_reading_batches
 from app.modules.runs.reading import interpret as interpret_readings
@@ -94,6 +95,10 @@ from app.modules.usage.ledger import UsageLedger
 logger = logging.getLogger(__name__)
 
 NOT_AVAILABLE = {"reason": "not_available"}
+# Refus qu'un nouvel appel rencontrerait de même.
+FINAL_AI_ERRORS = frozenset(
+    {"AI_COST_LIMIT_EXCEEDED", "AI_PROVIDER_AUTHENTICATION_FAILED"}
+)
 RUN_ENGINE_VERSION = (
     f"{ENGINE_VERSION}+{LAYER_B_VERSION}+{LAYER_C_VERSION}+{READING_VERSION}"
     f"+{RESTITUTION_VERSION}"
@@ -266,6 +271,7 @@ class RunWorker:
             pillars = subjects(results, reading_inputs, reading_rules)
             to_read = segments(
                 pillars,
+                results,
                 layer_b,
                 [
                     *(alert.segment_ids for alert in layer_c.alerts),
@@ -537,8 +543,10 @@ class RunWorker:
         texts: dict,
         rules: ReadingRules,
     ) -> ReadingResults:
-        """Un appel IA par lot (un seul en pratique). Un lot en échec laisse
-        ses textes sans interprétation ; les autres gardent les leurs."""
+        """Un appel IA par lot (un seul en pratique), puis un second passage
+        sur ce qui reste sans interprétation. Un lot en échec aux deux
+        passages laisse ses textes sans interprétation ; les autres gardent
+        les leurs."""
         results = ReadingResults()
         batches = build_reading_batches(inputs, pillars, to_read, texts, rules)
         ai: dict = {
@@ -567,26 +575,64 @@ class RunWorker:
 
         reader = self._reader
         usages: list[AiUsage] = []
-        # Lots lus en parallèle : la durée de l'étape est celle du lot le
-        # plus long, plus celle du plus lent des lots, pas leur somme.
-        answers = await self._concurrently(
-            [lambda batch=batch: reader.read(prompt, batch) for batch in batches]
-        )
-        for batch, answer in zip(batches, answers, strict=True):
-            if isinstance(answer, GradingUnavailable):
-                logger.warning(
-                    "Run %s: evidence reading unavailable (%s: %s)",
-                    run.run_id,
-                    answer.code,
-                    answer.message,
-                )
-                ai["errors"].append(answer.code)
-                ai.setdefault("messages", []).append(answer.message[:300])
-                continue
-            raw, usage = answer
-            usages.append(usage)
-            interpret_readings(batch, raw, results)
-        results.ai = await self._account(run, "reading", ai, usages, len(batches))
+
+        async def read_all(batches: list) -> None:
+            # Lots lus en parallèle : la durée de l'étape est celle du plus
+            # lent des lots, pas leur somme.
+            answers = await self._concurrently(
+                [lambda batch=batch: reader.read(prompt, batch) for batch in batches]
+            )
+            for batch, answer in zip(batches, answers, strict=True):
+                if isinstance(answer, GradingUnavailable):
+                    logger.warning(
+                        "Run %s: evidence reading unavailable (%s: %s)",
+                        run.run_id,
+                        answer.code,
+                        answer.message,
+                    )
+                    ai["errors"].append(answer.code)
+                    ai.setdefault("messages", []).append(answer.message[:300])
+                    continue
+                raw, usage = answer
+                usages.append(usage)
+                interpret_readings(batch, raw, results)
+
+        await read_all(batches)
+        calls = len(batches)
+        # Second passage, une fois : ce qui reste sans interprétation (lot
+        # tronqué ou expiré, clé omise, texte trop court) est relu en lots
+        # deux fois plus petits. Pas après un refus définitif (plafond de
+        # coût, clé du fournisseur) : il échouerait de même.
+        # Un segment sans texte connu ne peut pas être lu.
+        to_read = [segment for segment in to_read if segment in texts]
+        left_subjects, left_segments = unread(results, pillars, to_read)
+        if (left_subjects or left_segments) and not FINAL_AI_ERRORS & set(ai["errors"]):
+            retry_rules = replace(
+                rules, max_output_tokens=max(rules.max_output_tokens // 2, 2000)
+            )
+            retry = build_reading_batches(
+                inputs, left_subjects, left_segments, texts, retry_rules
+            )
+            if retry:
+                ai["retry_batches"] = len(retry)
+                await read_all(retry)
+                calls += len(retry)
+        left_subjects, left_segments = unread(results, pillars, to_read)
+        if left_segments or left_subjects:
+            logger.warning(
+                "Run %s: %s segments and %s pillars left without interpretation",
+                run.run_id,
+                len(left_segments),
+                len(left_subjects),
+            )
+            ai["unread"] = {
+                "segments": len(left_segments),
+                "pillars": len(left_subjects),
+            }
+        results.ai = await self._account(run, "reading", ai, usages, calls)
+        if usages and not left_segments and not left_subjects:
+            # Le second passage a tout rattrapé : l'étape est complète.
+            results.ai["status"] = "completed"
         return results
 
     async def _write_restitution(

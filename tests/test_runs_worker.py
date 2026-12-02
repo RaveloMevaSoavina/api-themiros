@@ -888,7 +888,41 @@ async def test_a_reading_failure_does_not_fail_the_run() -> None:
     (results,) = repository.completed
     assert results["readings"] == []
     assert "interpretation" not in results["variables"][0]
-    assert results["rules"]["reading"]["ai"]["errors"] == ["AI_OUTPUT_TRUNCATED"]
+    # Relu une fois, en lots plus petits, sans plus de succès.
+    assert len(reader.batches) == 2
+    assert results["rules"]["reading"]["ai"]["errors"] == [
+        "AI_OUTPUT_TRUNCATED",
+        "AI_OUTPUT_TRUNCATED",
+    ]
     # La restitution est rédigée quand même.
     assert results["restitution"]["synthesis"]["status"] == "completed"
     assert repository.failures == []
+
+
+class ForgetfulReader(FakeReader):
+    """Omet la lecture du premier extrait au premier appel."""
+
+    async def read(self, prompt, batch):
+        raw, usage = await super().read(prompt, batch)
+        if len(self.batches) == 1:
+            forgotten = batch.to_read[0]
+            raw = replace(
+                raw,
+                segments={k: v for k, v in raw.segments.items() if k != forgotten},
+            )
+        return raw, usage
+
+
+async def test_a_segment_left_unread_is_read_again() -> None:
+    repository = _layer_c_repository()
+    reader = ForgetfulReader()
+
+    await _reading_worker(repository, reader).run_once()
+
+    first, second = reader.batches
+    assert len(second.to_read) == 1 and not second.pillar_keys
+    (results,) = repository.completed
+    assert len(results["readings"]) == 4
+    ai = results["rules"]["reading"]["ai"]
+    assert ai["status"] == "completed" and ai["calls"] == 2
+    assert "unread" not in ai
