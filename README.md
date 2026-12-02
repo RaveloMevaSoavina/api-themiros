@@ -211,6 +211,33 @@ Prérequis : la table `demo_requests`
 pour le suivi, la migration
 `dashboard-themiros/supabase/migrations/20261104000001_backoffice_demo_requests.sql`.
 
+## Inscription en libre-service
+
+`POST /api/v1/signup` (public) crée une organisation et son administrateur
+depuis la page `/signup` du dashboard. Contrôles côté serveur avant tout
+appel à Supabase : garde anti-robots (tentatives par adresse, plafond
+global, même mécanisme que les démos), honeypot, adresses jetables
+(`app/modules/signup/blocklist.py`), conditions acceptées, mot de passe
+d'au moins 8 caractères.
+
+Parcours : GoTrue `admin/generate_link` (compte non confirmé, sans e-mail de
+GoTrue) → `signup_create_organization` (organisation `self_serve`, compte
+admin) → e-mail de confirmation par Resend, lien vers
+`{DASHBOARD_URL}/auth/confirm`. Un échec après la création du compte annule
+tout. Adresse déjà confirmée : même réponse 202, et un e-mail « vous avez
+déjà un compte ».
+
+| Variable                       | Rôle                                                       |
+| ------------------------------ | ---------------------------------------------------------- |
+| `RESEND_API_KEY`               | Clé Resend (commune aux démos).                            |
+| `SIGNUP_MAIL_FROM`             | Expéditeur (domaine vérifié) ; à défaut `DEMO_REQUEST_MAIL_FROM`. |
+| `SIGNUP_REPLY_TO`              | Facultatif : adresse de réponse.                           |
+| `SIGNUP_BLOCKED_EMAIL_DOMAINS` | Domaines refusés en plus de la liste intégrée.             |
+| `DASHBOARD_URL`                | Origine du lien de confirmation.                           |
+| `CORS_ALLOWED_ORIGINS`         | Doit contenir l'origine du dashboard.                      |
+
+Prérequis : migrations `20261202000001` à `20261202000003` du dashboard.
+
 ## Tests and quality
 
 ```bash

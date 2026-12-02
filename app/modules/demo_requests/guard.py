@@ -165,22 +165,41 @@ def too_many(code: str, retry_after: int) -> JSONResponse:
 
 
 def install_demo_request_guard(app: FastAPI, guard: AbuseGuard) -> None:
-    """À installer AVANT le CORSMiddleware (le dernier ajouté est le plus
+    install_abuse_guard(
+        app,
+        guard,
+        path=PATH,
+        state_attr="demo_request_guard",
+        blocked_code="DEMO_REQUEST_BLOCKED",
+    )
+
+
+def install_abuse_guard(
+    app: FastAPI,
+    guard: AbuseGuard,
+    *,
+    path: str,
+    state_attr: str,
+    blocked_code: str,
+) -> None:
+    """Garde d'une route publique en POST (démos, inscription).
+
+    À installer AVANT le CORSMiddleware (le dernier ajouté est le plus
     externe) : un 429 doit porter les en-têtes CORS, sinon le navigateur le
     masque et le formulaire affiche l'échec générique au lieu du message
     « patientez quelques minutes »."""
-    app.state.demo_request_guard = guard
+    setattr(app.state, state_attr, guard)
 
     @app.middleware("http")
-    async def demo_request_guard(request: Request, call_next):
-        if request.url.path.rstrip("/") != PATH or request.method != "POST":
+    async def abuse_guard(request: Request, call_next):
+        if request.url.path.rstrip("/") != path or request.method != "POST":
             return await call_next(request)
 
         # Lu sur app.state à chaque requête : les tests le remplacent.
-        current: AbuseGuard = request.app.state.demo_request_guard
+        current: AbuseGuard = getattr(request.app.state, state_attr)
         retry_after = current.blocked_for(client_key(client_ip(request)))
         if retry_after is not None:
-            return too_many("DEMO_REQUEST_BLOCKED", retry_after)
+            return too_many(blocked_code, retry_after)
 
         try:
             declared = int(request.headers.get("content-length") or 0)

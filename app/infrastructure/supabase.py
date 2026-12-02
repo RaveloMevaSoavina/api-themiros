@@ -292,6 +292,46 @@ class SupabaseGateway:
             )
         return response.json()
 
+    async def auth_generate_signup_link(
+        self, email: str, *, password: str, data: dict, redirect_to: str | None
+    ) -> dict | None:
+        """Inscription sans e-mail de GoTrue : crée le compte non confirmé (ou
+        reprend un compte jamais confirmé) et renvoie son jeton de
+        confirmation, que l'API envoie elle-même. None quand un compte
+        confirmé porte déjà cette adresse.
+
+        Réponse brute de GoTrue : champs du compte (id, email, ...) et
+        action_link / hashed_token / verification_type au même niveau."""
+        response = await self._client.post(
+            self._auth_url("admin/generate_link"),
+            json={
+                "type": "signup",
+                "email": email,
+                "password": password,
+                "data": data,
+                **({"redirect_to": redirect_to} if redirect_to else {}),
+            },
+            headers=self._service_headers(),
+            timeout=15,
+        )
+        if response.status_code == 422 and self._email_exists(response):
+            return None
+        if response.status_code == 422 and self._error_code(response) == (
+            "weak_password"
+        ):
+            raise ApiError(
+                status_code=422,
+                code="WEAK_PASSWORD",
+                detail="Mot de passe refusé par Supabase Auth : trop faible",
+            )
+        if not response.is_success:
+            raise self._auth_failure(
+                response,
+                code="SIGNUP_FAILED",
+                detail="Supabase n'a pas pu créer le compte",
+            )
+        return response.json()
+
     async def auth_set_banned(self, user_id: str, *, banned: bool) -> None:
         """Bannir empêche la connexion et le renouvellement de session ; le
         jeton déjà délivré reste valable jusqu'à son expiration."""

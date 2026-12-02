@@ -46,6 +46,22 @@ class Settings(BaseSettings):
     demo_request_ban_seconds: int = Field(default=3600, ge=60, le=604800)
     # Demandes enregistrées par heure, toutes adresses confondues.
     demo_request_global_limit: int = Field(default=30, ge=1, le=10000)
+    # Inscription en libre-service (POST /api/v1/signup) : organisation et
+    # administrateur. L'e-mail de confirmation part par Resend (même clé que
+    # les demandes de démo) ; sans expéditeur, la route répond
+    # SIGNUP_NOT_CONFIGURED sans rien créer. Le lien mène à
+    # {dashboard_url}/auth/confirm.
+    signup_mail_from: str | None = None
+    signup_reply_to: str | None = None
+    # Domaines refusés en plus de la liste intégrée (adresses jetables),
+    # séparés par des virgules.
+    signup_blocked_email_domains: str = ""
+    # Garde anti-robots de la route (même mécanisme que les démos).
+    signup_attempt_limit: int = Field(default=10, ge=1, le=1000)
+    signup_attempt_window_seconds: int = Field(default=600, ge=60, le=86400)
+    signup_ban_seconds: int = Field(default=3600, ge=60, le=604800)
+    # Inscriptions abouties par heure, toutes adresses confondues.
+    signup_global_limit: int = Field(default=20, ge=1, le=10000)
     # Facturation (app/modules/billing). Sans clé Stripe, Checkout, le portail
     # et le webhook répondent BILLING_NOT_CONFIGURED ; la page Facturation et
     # les PDF des factures manuelles restent disponibles. La version d'API est
@@ -161,6 +177,14 @@ class Settings(BaseSettings):
             for origin in self.cors_allowed_origins.split(",")
             if origin.strip()
         ]
+
+    @property
+    def signup_extra_blocked_domains(self) -> set[str]:
+        return {
+            domain.strip().lower().lstrip("@")
+            for domain in self.signup_blocked_email_domains.split(",")
+            if domain.strip()
+        }
 
     @property
     def demo_request_recipients(self) -> list[str]:

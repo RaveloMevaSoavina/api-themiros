@@ -9,7 +9,12 @@ from app.api.v1.router import router as v1_router
 from app.core.config import get_settings
 from app.core.errors import install_error_handlers
 from app.core.middleware import install_middleware
-from app.modules.demo_requests.guard import AbuseGuard, install_demo_request_guard
+from app.modules.demo_requests.guard import (
+    AbuseGuard,
+    install_abuse_guard,
+    install_demo_request_guard,
+)
+from app.modules.signup.router import PATH as SIGNUP_PATH
 
 
 @asynccontextmanager
@@ -39,6 +44,18 @@ def create_app() -> FastAPI:
             ban_seconds=settings.demo_request_ban_seconds,
             global_limit=settings.demo_request_global_limit,
         ),
+    )
+    install_abuse_guard(
+        app,
+        AbuseGuard(
+            attempt_limit=settings.signup_attempt_limit,
+            attempt_window_seconds=settings.signup_attempt_window_seconds,
+            ban_seconds=settings.signup_ban_seconds,
+            global_limit=settings.signup_global_limit,
+        ),
+        path=SIGNUP_PATH,
+        state_attr="signup_guard",
+        blocked_code="SIGNUP_BLOCKED",
     )
     app.add_middleware(
         CORSMiddleware,

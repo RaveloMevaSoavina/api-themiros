@@ -11,9 +11,10 @@ RESEND_URL = "https://api.resend.com/emails"
 class Mail:
     sender: str
     recipients: list[str]
-    reply_to: str
+    reply_to: str | None
     subject: str
     text: str
+    html: str | None = None
 
 
 class NotificationFailed(Exception):
@@ -33,9 +34,10 @@ class ResendNotifier:
                 json={
                     "from": mail.sender,
                     "to": mail.recipients,
-                    "reply_to": mail.reply_to,
                     "subject": mail.subject,
                     "text": mail.text,
+                    **({"reply_to": mail.reply_to} if mail.reply_to else {}),
+                    **({"html": mail.html} if mail.html else {}),
                 },
                 timeout=10,
             )
