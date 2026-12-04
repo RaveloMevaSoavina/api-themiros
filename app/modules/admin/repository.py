@@ -167,6 +167,15 @@ class AdminRepository:
             payload={"p_profile_id": str(profile_id)},
         )
 
+    async def organization_rpc(
+        self, function_name: str, *, token: str, payload: dict[str, Any]
+    ) -> Any:
+        """Fonctions organization_* : la base vérifie que l'appelant
+        administre l'organisation du membre ou de l'invitation visés."""
+        return await self._gateway.rpc_value(
+            function_name, token=token, payload=payload
+        )
+
     async def set_banned(self, user_id: UUID, *, banned: bool) -> None:
         await self._gateway.auth_set_banned(str(user_id), banned=banned)
 

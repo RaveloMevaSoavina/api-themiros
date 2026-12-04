@@ -23,6 +23,7 @@ from app.modules.admin.service import (
     InvitationAcceptanceService,
     InvitationService,
     ProfileService,
+    TeamService,
 )
 from app.modules.demo_requests.notifier import ResendNotifier
 
@@ -49,6 +50,13 @@ def get_invitation_service(
         dashboard_url=settings.dashboard_url,
         ttl_days=settings.invitation_ttl_days,
     )
+
+
+def get_team_service(
+    request: Request, settings: Annotated[Settings, Depends(get_settings)]
+) -> TeamService:
+    client: httpx.AsyncClient = request.app.state.http_client
+    return TeamService(AdminRepository(SupabaseGateway(settings, client)))
 
 
 def get_acceptance_service(
@@ -212,3 +220,62 @@ async def accept_invitation(
     """Crée le compte (ou prend le compte connecté) puis le rattache à
     l'organisation, avec son rôle et ses espaces."""
     return await service.accept(payload, user)
+
+
+@organization_router.post(
+    "/invitations/{invitation_id}/resend", response_model=InvitationResult
+)
+async def resend_collaborator_invitation(
+    invitation_id: UUID,
+    user: Annotated[CurrentUser, Depends(get_current_user)],
+    service: Annotated[InvitationService, Depends(get_invitation_service)],
+) -> InvitationResult:
+    """Nouveau lien par Resend ; l'ancien cesse de fonctionner."""
+    return await service.resend_for_organization(invitation_id, user)
+
+
+@organization_router.post("/invitations/{invitation_id}/revoke", status_code=204)
+async def revoke_collaborator_invitation(
+    invitation_id: UUID,
+    user: Annotated[CurrentUser, Depends(get_current_user)],
+    service: Annotated[TeamService, Depends(get_team_service)],
+) -> Response:
+    await service.revoke_invitation(invitation_id, user)
+    return Response(status_code=204)
+
+
+@organization_router.post("/members/{profile_id}/block", status_code=204)
+async def block_member(
+    profile_id: UUID,
+    user: Annotated[CurrentUser, Depends(get_current_user)],
+    service: Annotated[TeamService, Depends(get_team_service)],
+) -> Response:
+    """Plus de connexion possible ; rien n'est effacé."""
+    await service.block(profile_id, user)
+    return Response(status_code=204)
+
+
+@organization_router.post("/members/{profile_id}/unblock", status_code=204)
+async def unblock_member(
+    profile_id: UUID,
+    user: Annotated[CurrentUser, Depends(get_current_user)],
+    service: Annotated[TeamService, Depends(get_team_service)],
+) -> Response:
+    await service.unblock(profile_id, user)
+    return Response(status_code=204)
+
+
+# POST et non DELETE : le CORS de l'API n'autorise que GET et POST.
+@organization_router.post(
+    "/members/{profile_id}/delete",
+    status_code=204,
+    responses={409: {"description": "The member authored data: block instead"}},
+)
+async def delete_member(
+    profile_id: UUID,
+    user: Annotated[CurrentUser, Depends(get_current_user)],
+    service: Annotated[TeamService, Depends(get_team_service)],
+) -> Response:
+    """Suppression définitive d'un membre qui n'a produit aucune donnée."""
+    await service.delete(profile_id, user)
+    return Response(status_code=204)

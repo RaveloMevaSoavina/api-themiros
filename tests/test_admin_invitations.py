@@ -95,6 +95,10 @@ class FakeRepository:
     async def invitation(self, invitation_id, *, token):
         return self._invitation
 
+    async def organization_rpc(self, function_name, *, token, payload):
+        assert function_name == "organization_get_invitation"
+        return self._invitation
+
     async def revoke_invitation(self, invitation_id, *, token):
         return self._revoked
 
@@ -443,3 +447,15 @@ def test_the_acceptance_routes_are_public() -> None:
     assert "user_id" not in shown.json()
     assert accepted.status_code == 200
     assert repository.accepted == [(token_hash(TOKEN), NEW_USER_ID)]
+
+
+async def test_an_expired_invitation_is_resent_from_the_team_screen() -> None:
+    repository = FakeRepository(invitation={"status": "expired"})
+    notifier = FakeNotifier()
+
+    await service(repository, notifier).resend_for_organization(
+        UUID(INVITATION_ID), ADMIN
+    )
+
+    assert len(notifier.mails) == 1
+    assert repository.marked == [UUID(INVITATION_ID)]

@@ -96,6 +96,27 @@ class InvitationService:
         await self._send(invitation_id)
         return InvitationResult(id=invitation_id, delivery="sent")
 
+    async def resend_for_organization(
+        self, invitation_id: UUID, user: CurrentUser
+    ) -> InvitationResult:
+        """Renvoi depuis l'écran Équipe ; une invitation expirée repart
+        aussi, avec un nouveau lien et une nouvelle échéance."""
+        self._require_mailer()
+        invitation = await self._repository.organization_rpc(
+            "organization_get_invitation",
+            token=user.token,
+            payload={"p_invitation_id": str(invitation_id)},
+        )
+        if invitation["status"] not in {"pending", "expired"}:
+            raise ApiError(
+                status_code=409,
+                code="INVITATION_NOT_PENDING",
+                detail="Seule une invitation en attente se renvoie",
+                context={"status": invitation["status"]},
+            )
+        await self._send(invitation_id)
+        return InvitationResult(id=invitation_id, delivery="sent")
+
     async def revoke(self, invitation_id: UUID, user: CurrentUser) -> None:
         await self._require_platform_admin(user)
         revoked = await self._repository.revoke_invitation(
@@ -160,6 +181,54 @@ class InvitationService:
 
     async def _require_platform_admin(self, user: CurrentUser) -> None:
         await require_platform_admin(self._repository, user)
+
+
+class TeamService:
+    """Écran Équipe du dashboard : l'administrateur d'une organisation gère
+    ses membres. La base vérifie l'organisation et refuse d'agir sur soi."""
+
+    def __init__(self, repository: AdminRepository) -> None:
+        self._repository = repository
+
+    async def block(self, profile_id: UUID, user: CurrentUser) -> None:
+        """Même ordre que l'archivage du backoffice : la base d'abord, puis
+        le bannissement ; sans bannissement, le blocage est annulé."""
+        await self._call("organization_block_member", profile_id, user)
+        try:
+            await self._repository.set_banned(profile_id, banned=True)
+        except ApiError:
+            with suppress(ApiError):
+                await self._call("organization_unblock_member", profile_id, user)
+            raise
+
+    async def unblock(self, profile_id: UUID, user: CurrentUser) -> None:
+        # La base d'abord (elle contrôle l'appartenance) ; si GoTrue échoue,
+        # le membre redevient bloqué : c'est l'état réel du compte.
+        await self._call("organization_unblock_member", profile_id, user)
+        try:
+            await self._repository.set_banned(profile_id, banned=False)
+        except ApiError:
+            with suppress(ApiError):
+                await self._call("organization_block_member", profile_id, user)
+            raise
+
+    async def delete(self, profile_id: UUID, user: CurrentUser) -> None:
+        await self._call("organization_prepare_member_deletion", profile_id, user)
+        await self._repository.delete_user(str(profile_id))
+
+    async def revoke_invitation(self, invitation_id: UUID, user: CurrentUser) -> None:
+        await self._repository.organization_rpc(
+            "organization_revoke_invitation",
+            token=user.token,
+            payload={"p_invitation_id": str(invitation_id)},
+        )
+
+    async def _call(
+        self, function_name: str, profile_id: UUID, user: CurrentUser
+    ) -> None:
+        await self._repository.organization_rpc(
+            function_name, token=user.token, payload={"p_profile_id": str(profile_id)}
+        )
 
 
 class InvitationAcceptanceService:
