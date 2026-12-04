@@ -7,7 +7,7 @@ from app.api.dependencies import CurrentUser, get_current_user
 from app.core.errors import ApiError
 from app.main import app
 from app.modules.admin.router import get_invitation_service
-from app.modules.admin.schemas import InvitationRequest
+from app.modules.admin.schemas import InvitationRequest, OrganizationInvitationRequest
 from app.modules.admin.service import InvitationService
 
 ADMIN = CurrentUser(
@@ -55,12 +55,25 @@ class FakeRepository:
         self.applied: list[dict] = []
         self.discarded: list[UUID] = []
         self.deleted_users: list[str] = []
+        self.organization_requests: list[OrganizationInvitationRequest] = []
 
     async def is_platform_admin(self, *, token):
         assert token == ADMIN.token
         return self._admin
 
     async def create_invitation(self, invitation_request, *, token):
+        return {
+            "id": INVITATION_ID,
+            "email": invitation_request.email.strip().lower(),
+            "full_name": invitation_request.full_name,
+            "existing_user": self._existing_user,
+            "confirmed": self._confirmed,
+        }
+
+    async def create_organization_invitation(self, invitation_request, *, token):
+        if not self._admin:
+            raise ApiError(status_code=403, code="DATABASE_ACCESS_DENIED", detail="x")
+        self.organization_requests.append(invitation_request)
         return {
             "id": INVITATION_ID,
             "email": invitation_request.email.strip().lower(),
@@ -209,3 +222,53 @@ def test_an_invalid_address_is_rejected_before_anything_is_stored() -> None:
         app.dependency_overrides.clear()
 
     assert response.status_code == 422
+
+
+async def test_an_organization_admin_invites_a_collaborator_with_a_role() -> None:
+    repository = FakeRepository()
+    service = InvitationService(repository, redirect_to="https://app.themiros.com")
+
+    result = await service.invite_to_organization(
+        OrganizationInvitationRequest(email=" Awa@Example.org ", role="decideur"),
+        ADMIN,
+    )
+
+    assert result.delivery == "sent"
+    assert repository.organization_requests[0].role == "decideur"
+    assert repository.sent == [("awa@example.org", "https://app.themiros.com")]
+    assert repository.applied == [{"email_sent": True, "user_created": True}]
+
+
+async def test_a_failed_email_discards_the_organization_invitation() -> None:
+    repository = FakeRepository(send_fails=True)
+
+    with pytest.raises(ApiError):
+        await InvitationService(repository).invite_to_organization(
+            OrganizationInvitationRequest(email="awa@example.org"), ADMIN
+        )
+
+    assert repository.discarded == [UUID(INVITATION_ID)]
+
+
+def test_the_organization_endpoint_does_not_require_platform_admin() -> None:
+    repository = FakeRepository()
+    app.dependency_overrides[get_current_user] = lambda: ADMIN
+    app.dependency_overrides[get_invitation_service] = lambda: InvitationService(
+        repository
+    )
+    try:
+        with TestClient(app) as client:
+            response = client.post(
+                "/api/v1/organization/invitations",
+                json={"email": "awa@example.org", "role": "pmu"},
+            )
+            rejected = client.post(
+                "/api/v1/organization/invitations",
+                json={"email": "awa@example.org", "role": "owner"},
+            )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 201
+    assert response.json()["delivery"] == "sent"
+    assert rejected.status_code == 422

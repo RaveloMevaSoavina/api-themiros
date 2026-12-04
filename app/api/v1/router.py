@@ -1,5 +1,6 @@
 from fastapi import APIRouter
 
+from app.modules.admin.router import organization_router
 from app.modules.admin.router import router as admin_router
 from app.modules.approaches.router import router as approaches_router
 from app.modules.billing.router import router as billing_router
@@ -13,6 +14,7 @@ from app.modules.signup.router import router as signup_router
 
 router = APIRouter(prefix="/api/v1")
 router.include_router(admin_router)
+router.include_router(organization_router)
 router.include_router(approaches_router)
 router.include_router(billing_router)
 router.include_router(demo_requests_router)

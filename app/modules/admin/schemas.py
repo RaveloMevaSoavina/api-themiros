@@ -22,6 +22,15 @@ class InvitationRequest(BaseModel):
     workspace_role: WorkspaceRole = "member"
 
 
+class OrganizationInvitationRequest(BaseModel):
+    """Invitation envoyée par l'administrateur d'une organisation : elle vaut
+    pour tous les espaces de son organisation ; le rôle fixe l'affichage."""
+
+    email: str = Field(max_length=320, pattern=EMAIL_PATTERN)
+    full_name: str | None = Field(default=None, max_length=200)
+    role: ProfileRole = "analyste"
+
+
 class InvitationResult(BaseModel):
     id: UUID
     delivery: Delivery

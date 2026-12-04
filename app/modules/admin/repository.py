@@ -10,7 +10,10 @@ from typing import Any
 from uuid import UUID
 
 from app.infrastructure.supabase import SupabaseGateway
-from app.modules.admin.schemas import InvitationRequest
+from app.modules.admin.schemas import (
+    InvitationRequest,
+    OrganizationInvitationRequest,
+)
 
 
 class AdminRepository:
@@ -35,6 +38,20 @@ class AdminRepository:
                 "p_role": request.role,
                 "p_workspace_ids": [str(id_) for id_ in request.workspace_ids],
                 "p_workspace_role": request.workspace_role,
+            },
+        )
+
+    async def create_organization_invitation(
+        self, request: OrganizationInvitationRequest, *, token: str
+    ) -> dict[str, Any]:
+        """Vérifiée par la base : l'appelant administre son organisation."""
+        return await self._gateway.rpc_value(
+            "organization_create_invitation",
+            token=token,
+            payload={
+                "p_email": request.email,
+                "p_full_name": request.full_name,
+                "p_role": request.role,
             },
         )
 

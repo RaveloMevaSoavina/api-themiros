@@ -18,6 +18,7 @@ from app.modules.admin.schemas import (
     Delivery,
     InvitationRequest,
     InvitationResult,
+    OrganizationInvitationRequest,
     ProfileCreateRequest,
     ProfileCreateResult,
 )
@@ -37,6 +38,19 @@ class InvitationService:
     ) -> InvitationResult:
         await self._require_platform_admin(user)
         created = await self._repository.create_invitation(request, token=user.token)
+        return await self._send_created(created)
+
+    async def invite_to_organization(
+        self, request: OrganizationInvitationRequest, user: CurrentUser
+    ) -> InvitationResult:
+        """Depuis le dashboard : la base vérifie que l'appelant administre
+        son organisation et ouvre à l'invité tous les espaces de celle-ci."""
+        created = await self._repository.create_organization_invitation(
+            request, token=user.token
+        )
+        return await self._send_created(created)
+
+    async def _send_created(self, created: dict) -> InvitationResult:
         invitation_id = UUID(created["id"])
         try:
             delivery = await self._deliver(

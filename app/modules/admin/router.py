@@ -11,12 +11,15 @@ from app.modules.admin.repository import AdminRepository
 from app.modules.admin.schemas import (
     InvitationRequest,
     InvitationResult,
+    OrganizationInvitationRequest,
     ProfileCreateRequest,
     ProfileCreateResult,
 )
 from app.modules.admin.service import InvitationService, ProfileService
 
 router = APIRouter(prefix="/admin", tags=["admin"])
+# Actions de l'administrateur d'une organisation, depuis le dashboard.
+organization_router = APIRouter(prefix="/organization", tags=["organization"])
 
 
 def get_invitation_service(
@@ -128,3 +131,23 @@ async def revoke_invitation(
 ) -> Response:
     await service.revoke(invitation_id, user)
     return Response(status_code=204)
+
+
+@organization_router.post(
+    "/invitations",
+    response_model=InvitationResult,
+    status_code=201,
+    responses={
+        401: {"description": "Missing or invalid Supabase JWT"},
+        403: {"description": "Not an administrator of an organization"},
+        409: {"description": "Already invited, member, or in another organization"},
+    },
+)
+async def invite_collaborator(
+    payload: OrganizationInvitationRequest,
+    user: Annotated[CurrentUser, Depends(get_current_user)],
+    service: Annotated[InvitationService, Depends(get_invitation_service)],
+) -> InvitationResult:
+    """Invite un collaborateur dans l'organisation de l'appelant, avec un
+    rôle, sur tous ses espaces (présents et à venir)."""
+    return await service.invite_to_organization(payload, user)
