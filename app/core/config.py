@@ -24,9 +24,14 @@ class Settings(BaseSettings):
     supabase_url: str | None = None
     supabase_service_role_key: str | None = Field(default=None, repr=False)
     supabase_jwt_audience: str = "authenticated"
-    # Backoffice : page du dashboard où mène le lien d'une invitation. Vide :
-    # le Site URL de Supabase Auth.
-    invitation_redirect_url: str | None = None
+    # Invitations (backoffice et administrateur d'une organisation) : l'e-mail
+    # part par Resend (même clé que les démos), le lien mène à
+    # {dashboard_url}/invitation. Sans expéditeur (ni celui de l'inscription
+    # ou des démos), l'invitation répond INVITATION_NOT_CONFIGURED sans rien
+    # enregistrer.
+    invitation_mail_from: str | None = None
+    invitation_reply_to: str | None = None
+    invitation_ttl_days: int = Field(default=7, ge=1, le=30)
     # Demandes de démo de la landing page (POST /api/v1/demo-requests).
     # Chaque demande est enregistrée dans `demo_requests` ; l'e-mail à
     # l'équipe part par Resend. Sans clé ou sans destinataire, rien n'est

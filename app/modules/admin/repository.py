@@ -1,11 +1,12 @@
-"""Accès Supabase du backoffice.
+"""Accès Supabase du backoffice et des invitations.
 
-Les fonctions backoffice_* s'appellent avec le jeton de l'administrateur :
-elles vérifient elles-mêmes qu'il administre la plateforme. Seuls le
-rattachement d'un compte invité, l'envoi de l'e-mail, la création et la
-suppression d'un compte passent par la clé serveur.
+Les fonctions backoffice_* et organization_* s'appellent avec le jeton de
+l'appelant : elles vérifient elles-mêmes son rôle. Passent par la clé
+serveur : le jeton d'un lien d'invitation (invitation_*), l'acceptation, la
+création, la mise à jour et la suppression d'un compte.
 """
 
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -71,34 +72,45 @@ class AdminRepository:
             payload={"p_invitation_id": str(invitation_id)},
         )
 
-    async def apply_invitation(
-        self, invitation_id: UUID, *, email_sent: bool, user_created: bool
-    ) -> None:
-        await self._gateway.service_rpc(
-            "backoffice_apply_invitation",
-            payload={
-                "p_invitation_id": str(invitation_id),
-                "p_email_sent": email_sent,
-                "p_user_created": user_created,
-            },
-        )
-
     async def discard_invitation(self, invitation_id: UUID) -> None:
         await self._gateway.service_rpc(
             "backoffice_discard_invitation",
             payload={"p_invitation_id": str(invitation_id)},
         )
 
-    async def send_invite(
-        self, email: str, *, full_name: str | None, redirect_to: str | None
-    ) -> dict | None:
-        # full_name et lang alimentent handle_new_user, qui crée le profil.
-        data: dict[str, str] = {"lang": "fr"}
-        if full_name:
-            data["full_name"] = full_name
-        return await self._gateway.auth_invite(
-            email, data=data, redirect_to=redirect_to
+    async def prepare_delivery(
+        self, invitation_id: UUID, *, token_hash: str, expires_at: datetime
+    ) -> dict[str, Any]:
+        return await self._gateway.service_rpc(
+            "invitation_prepare_delivery",
+            payload={
+                "p_invitation_id": str(invitation_id),
+                "p_token_hash": token_hash,
+                "p_expires_at": expires_at.isoformat(),
+            },
         )
+
+    async def mark_sent(self, invitation_id: UUID) -> None:
+        await self._gateway.service_rpc(
+            "invitation_mark_sent", payload={"p_invitation_id": str(invitation_id)}
+        )
+
+    async def preview(self, token_hash: str) -> dict[str, Any]:
+        return await self._gateway.service_rpc(
+            "invitation_preview", payload={"p_token_hash": token_hash}
+        )
+
+    async def accept(self, token_hash: str, user_id: str) -> dict[str, Any]:
+        return await self._gateway.service_rpc(
+            "invitation_accept",
+            payload={"p_token_hash": token_hash, "p_user_id": user_id},
+        )
+
+    async def confirm_user(
+        self, user_id: str, *, password: str, full_name: str | None
+    ) -> None:
+        data: dict[str, str] = {"full_name": full_name} if full_name else {}
+        await self._gateway.auth_update_user(user_id, password=password, data=data)
 
     async def delete_user(self, user_id: str) -> None:
         await self._gateway.auth_delete_user(user_id)

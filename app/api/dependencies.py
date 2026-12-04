@@ -79,3 +79,15 @@ async def get_current_user(
         ) from error
 
     return CurrentUser(id=user_id, email=user.get("email"), token=token)
+
+
+async def get_optional_user(
+    request: Request,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> CurrentUser | None:
+    """Route publique qui tient compte d'une session si elle est fournie
+    (acceptation d'une invitation par un compte déjà connecté)."""
+    if credentials is None:
+        return None
+    return await get_current_user(request, credentials, settings)

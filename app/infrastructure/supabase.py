@@ -234,28 +234,6 @@ class SupabaseGateway:
             )
         return response.content
 
-    async def auth_invite(
-        self, email: str, *, data: dict, redirect_to: str | None
-    ) -> dict | None:
-        """Invitation GoTrue : crée le compte s'il n'existe pas et envoie le
-        lien. None quand un compte confirmé porte déjà cette adresse."""
-        response = await self._client.post(
-            self._auth_url("invite"),
-            params={"redirect_to": redirect_to} if redirect_to else None,
-            json={"email": email, "data": data},
-            headers=self._service_headers(),
-            timeout=15,
-        )
-        if response.status_code == 422 and self._email_exists(response):
-            return None
-        if not response.is_success:
-            raise self._auth_failure(
-                response,
-                code="INVITATION_EMAIL_FAILED",
-                detail="Supabase n'a pas pu envoyer l'e-mail d'invitation",
-            )
-        return response.json()
-
     async def auth_create_user(self, email: str, *, password: str, data: dict) -> dict:
         """Compte créé par un administrateur : adresse confirmée d'office, aucun
         e-mail envoyé."""
@@ -291,6 +269,32 @@ class SupabaseGateway:
                 detail="Supabase n'a pas pu créer le compte",
             )
         return response.json()
+
+    async def auth_update_user(
+        self, user_id: str, *, password: str, data: dict
+    ) -> None:
+        """Compte jamais confirmé dont l'adresse vient d'être prouvée (lien
+        d'invitation) : mot de passe choisi par l'invité, adresse confirmée."""
+        response = await self._client.put(
+            self._auth_url(f"admin/users/{user_id}"),
+            json={"password": password, "email_confirm": True, "user_metadata": data},
+            headers=self._service_headers(),
+            timeout=15,
+        )
+        if response.status_code == 422 and self._error_code(response) == (
+            "weak_password"
+        ):
+            raise ApiError(
+                status_code=422,
+                code="WEAK_PASSWORD",
+                detail="Mot de passe refusé par Supabase Auth : trop faible",
+            )
+        if not response.is_success:
+            raise self._auth_failure(
+                response,
+                code="USER_UPDATE_FAILED",
+                detail="Supabase n'a pas pu mettre à jour le compte",
+            )
 
     async def auth_generate_signup_link(
         self, email: str, *, password: str, data: dict, redirect_to: str | None
